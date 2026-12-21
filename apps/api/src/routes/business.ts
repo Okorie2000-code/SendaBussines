@@ -3,8 +3,8 @@ import type { FastifyPluginAsync } from "fastify";
 import { API_ROUTES, parseSupplierPayment, type ApiErrorBody } from "@senda/shared";
 import {
   SIGN_IN_REQUIRED_ERROR,
+  authorizeTreasury,
   sessionFromCookieHeader,
-  type Session,
 } from "../auth/session.js";
 import type { Env } from "../config/env.js";
 import { parseDashboardFilters } from "../dashboard/filters.js";
@@ -59,7 +59,7 @@ export function businessRoutes(
     });
 
     app.post(`${API_ROUTES.businessSupplierPayments}/:id/fund-escrow`, async (request, reply) => {
-      const auth = authorizeTreasury(request.headers.cookie, env);
+      const auth = authorizeTreasury(request.headers.cookie, env.SESSION_SECRET, env.STELLAR_ADMIN_PUBLIC);
       if (!auth.ok) {
         return reply.code(auth.statusCode).send(errorBody(auth.error));
       }
@@ -79,7 +79,7 @@ export function businessRoutes(
     });
 
     app.post(`${API_ROUTES.businessSupplierPayments}/:id/release-milestone`, async (request, reply) => {
-      const auth = authorizeTreasury(request.headers.cookie, env);
+      const auth = authorizeTreasury(request.headers.cookie, env.SESSION_SECRET, env.STELLAR_ADMIN_PUBLIC);
       if (!auth.ok) {
         return reply.code(auth.statusCode).send(errorBody(auth.error));
       }
@@ -99,31 +99,6 @@ export function businessRoutes(
   };
 }
 
-const TREASURY_REQUIRED_ERROR = "Solo la cuenta de tesorería puede realizar esta operación.";
-
-type TreasuryAuthorization =
-  | { ok: true; session: Session }
-  | { ok: false; statusCode: 401 | 403; error: string };
-
-function authorizeTreasury(cookieHeader: string | undefined, env: Env): TreasuryAuthorization {
-  const session = sessionFromCookieHeader(cookieHeader, env.SESSION_SECRET);
-  if (!session) {
-    return { ok: false, statusCode: 401, error: SIGN_IN_REQUIRED_ERROR };
-  }
-  if (!isTreasuryAccount(session.account, env.STELLAR_ADMIN_PUBLIC)) {
-    return { ok: false, statusCode: 403, error: TREASURY_REQUIRED_ERROR };
-  }
-  return { ok: true, session };
-}
-
-function isTreasuryAccount(account: string, treasuryAccount: string): boolean {
-  if (account.length === 0 || account.length !== treasuryAccount.length) return false;
-  let diff = 0;
-  for (let i = 0; i < account.length; i += 1) {
-    diff |= account.charCodeAt(i) ^ treasuryAccount.charCodeAt(i);
-  }
-  return diff === 0;
-}
 
 function isEd25519PublicKey(account: string): boolean {
   try {

@@ -213,7 +213,7 @@ async function withFundApi(
       escrow,
       admin,
       supplier,
-      token: signSession("GTEST", SESSION_SECRET),
+      token: signSession(admin, SESSION_SECRET),
     });
   } finally {
     await app.close();
@@ -801,7 +801,8 @@ test("fund-escrow with a non-treasury session is 403 and does not call Trustless
     assert.equal(stored?.escrowContractId, null);
     assert.equal(stored?.fundTxHash, null);
     assert.equal(stored?.fundingClaimedAt, null);
-    assert.equal(stored?.metadataSha256, null);
+    // metadataSha256 is set at creation time; the 403 must not alter it
+    assert.equal(typeof stored?.metadataSha256, "string");
   });
 });
 

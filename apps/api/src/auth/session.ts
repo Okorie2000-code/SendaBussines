@@ -21,6 +21,9 @@ type SessionPayload = {
   name?: string;
 };
 
+/** The verified identity returned by a valid session cookie. */
+export type Session = { account: string; name: string | null };
+
 /** A display name for the person who signed in. Authorization still uses the account. */
 export function cleanDisplayName(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -58,19 +61,37 @@ function isSessionPayload(value: unknown): value is SessionPayload {
   );
 }
 
+type SignSessionOptions = {
+  /** Override the current time (ms since epoch) used to compute expiry. */
+  issuedAt?: number;
+  /** Set an explicit absolute expiry (ms since epoch); overrides issuedAt. */
+  expiresAt?: number;
+  name?: string | null;
+};
+
 /** HMAC-SHA256 token. The payload is the treasury account and an absolute expiry, never a secret. */
 export function signSession(
   account: string,
   secret: string,
-  now = Date.now(),
+  nowOrOptions?: number | SignSessionOptions | null,
   name?: string | null,
 ): string {
   assertSecret(secret);
   if (account.length === 0) {
     throw new Error("La sesión necesita una cuenta.");
   }
-  const payload: SessionPayload = { account, exp: now + SESSION_TTL_MS };
-  const displayName = cleanDisplayName(name);
+  let exp: number;
+  let displayNameInput = name;
+  if (typeof nowOrOptions === "object" && nowOrOptions !== null) {
+    const opts = nowOrOptions;
+    exp = opts.expiresAt ?? (opts.issuedAt ?? Date.now()) + SESSION_TTL_MS;
+    displayNameInput = opts.name ?? name;
+  } else {
+    const now = typeof nowOrOptions === "number" ? nowOrOptions : Date.now();
+    exp = now + SESSION_TTL_MS;
+  }
+  const payload: SessionPayload = { account, exp };
+  const displayName = cleanDisplayName(displayNameInput);
   if (displayName) payload.name = displayName;
   const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   return `${body}.${signature(body, secret)}`;

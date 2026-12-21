@@ -126,6 +126,43 @@ export function sessionFromCookieHeader(
   return verifySession(readRequestCookie(header, SESSION_COOKIE_NAME), secret, now);
 }
 
+export const TREASURY_REQUIRED_ERROR = "Esta operación solo puede realizarla la cuenta de tesorería.";
+
+export type TreasuryAuthorizationResult =
+  | { ok: true; session: { account: string; name: string | null } }
+  | { ok: false; statusCode: 401 | 403; error: string };
+
+/** Exact, constant-time account comparison. Length mismatch short-circuits to false. */
+export function accountsMatch(left: string, right: string): boolean {
+  const a = Buffer.from(left, "utf8");
+  const b = Buffer.from(right, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+/**
+ * Centralized authorization for treasury-only operations (escrow fund/release).
+ * Missing, invalid, expired or tampered sessions yield 401; a valid session from
+ * any account other than the configured treasury yields 403. Never logs tokens,
+ * secrets or account values.
+ */
+export function authorizeTreasury(
+  header: string | string[] | undefined,
+  secret: string,
+  treasuryAccount: string,
+  now = Date.now(),
+): TreasuryAuthorizationResult {
+  const session = sessionFromCookieHeader(header, secret, now);
+  if (!session) {
+    return { ok: false, statusCode: 401, error: SIGN_IN_REQUIRED_ERROR };
+  }
+  const expected = treasuryAccount.trim();
+  if (expected.length === 0 || !accountsMatch(session.account, expected)) {
+    return { ok: false, statusCode: 403, error: TREASURY_REQUIRED_ERROR };
+  }
+  return { ok: true, session };
+}
+
 export function sessionCookieHeader(token: string, secure: boolean): string {
   return serialize(SESSION_COOKIE_NAME, token, SESSION_TTL_SECONDS, secure);
 }

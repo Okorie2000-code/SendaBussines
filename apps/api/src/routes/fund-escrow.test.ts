@@ -12,6 +12,7 @@ import {
 import {
   SESSION_COOKIE_NAME,
   SIGN_IN_REQUIRED_ERROR,
+  SESSION_TTL_MS,
   signSession,
 } from "../auth/session.js";
 import { buildApp } from "../app.js";
@@ -212,7 +213,7 @@ async function withFundApi(
       escrow,
       admin,
       supplier,
-      token: signSession("GTEST", SESSION_SECRET),
+      token: signSession(admin, SESSION_SECRET),
     });
   } finally {
     await app.close();
@@ -746,3 +747,88 @@ async function createPending(
   assert.equal(response.statusCode, 201);
   return response.json() as SupplierPaymentCreated;
 }
+
+test("fund-escrow without a session cookie is 401 and does not call Trustless", async () => {
+  await withFundApi(async ({ app, supplier, token, escrow, store }) => {
+    const created = await createPending(app, token, supplier, 100);
+    const response = await fundPayment(app, created.id, null);
+    assert.equal(response.statusCode, 401);
+    assert.deepEqual(response.json(), { error: SIGN_IN_REQUIRED_ERROR });
+    assert.equal(escrow.deploys.length, 0);
+    assert.equal(escrow.funds.length, 0);
+    const stored = store.readSupplierPayment(created.id);
+    assert.equal(stored?.status, "pending");
+    assert.equal(stored?.escrowContractId, null);
+    assert.equal(stored?.fundTxHash, null);
+    assert.equal(stored?.fundingClaimedAt, null);
+  });
+});
+
+test("fund-escrow with the treasury session funds the payment", async () => {
+  await withFundApi(async ({ app, admin, supplier, escrow, store }) => {
+    const treasuryToken = signSession(admin, SESSION_SECRET);
+    const created = await createPending(app, treasuryToken, supplier, 100);
+    const response = await fundPayment(app, created.id, treasuryToken);
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), {
+      id: created.id,
+      status: "approved",
+      escrowContractId: CONTRACT_ID,
+      fundTxHash: FUND_HASH,
+    });
+    assert.equal(escrow.deploys.length, 1);
+    assert.equal(escrow.funds.length, 1);
+    assert.equal(store.readSupplierPayment(created.id)?.status, "approved");
+  });
+});
+
+test("fund-escrow with a non-treasury session is 403 and does not call Trustless", async () => {
+  await withFundApi(async ({ app, admin, supplier, escrow, store }) => {
+    const treasuryToken = signSession(admin, SESSION_SECRET);
+    const created = await createPending(app, treasuryToken, supplier, 100);
+    const outsider = Keypair.random().publicKey();
+    assert.notEqual(outsider, admin);
+    const outsiderToken = signSession(outsider, SESSION_SECRET);
+
+    const response = await fundPayment(app, created.id, outsiderToken, {
+      supplierName: SUPPLIER_NAME,
+    });
+    assert.equal(response.statusCode, 403);
+    assert.equal(escrow.deploys.length, 0);
+    assert.equal(escrow.funds.length, 0);
+    const stored = store.readSupplierPayment(created.id);
+    assert.equal(stored?.status, "pending");
+    assert.equal(stored?.escrowContractId, null);
+    assert.equal(stored?.fundTxHash, null);
+    assert.equal(stored?.fundingClaimedAt, null);
+    // metadataSha256 is set at creation time; the 403 must not alter it
+    assert.equal(typeof stored?.metadataSha256, "string");
+  });
+});
+
+test("fund-escrow with a tampered or expired session is 401 and does not call Trustless", async () => {
+  await withFundApi(async ({ app, admin, supplier, escrow, store }) => {
+    const treasuryToken = signSession(admin, SESSION_SECRET);
+    const created = await createPending(app, treasuryToken, supplier, 100);
+
+    const tampered = `${treasuryToken.slice(0, -1)}${treasuryToken.endsWith("a") ? "b" : "a"}`;
+    const tamperedResponse = await fundPayment(app, created.id, tampered);
+    assert.equal(tamperedResponse.statusCode, 401);
+    assert.deepEqual(tamperedResponse.json(), { error: SIGN_IN_REQUIRED_ERROR });
+
+    const expiredToken = signSession(admin, SESSION_SECRET, {
+      issuedAt: Date.now() - SESSION_TTL_MS - 1_000,
+    });
+    const expiredResponse = await fundPayment(app, created.id, expiredToken);
+    assert.equal(expiredResponse.statusCode, 401);
+    assert.deepEqual(expiredResponse.json(), { error: SIGN_IN_REQUIRED_ERROR });
+
+    assert.equal(escrow.deploys.length, 0);
+    assert.equal(escrow.funds.length, 0);
+    const stored = store.readSupplierPayment(created.id);
+    assert.equal(stored?.status, "pending");
+    assert.equal(stored?.escrowContractId, null);
+    assert.equal(stored?.fundTxHash, null);
+    assert.equal(stored?.fundingClaimedAt, null);
+  });
+});

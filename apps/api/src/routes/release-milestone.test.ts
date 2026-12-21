@@ -13,6 +13,7 @@ import {
   SIGN_IN_REQUIRED_ERROR,
   signSession,
 } from "../auth/session.js";
+import { TREASURY_REQUIRED_ERROR } from "../auth/treasury.js";
 import { buildApp } from "../app.js";
 import { loadEnv } from "../config/env.js";
 import type { EscrowRecord, ReleaseEscrowInput } from "../escrow/client.js";
@@ -177,6 +178,45 @@ test("release-milestone without a cookie is 401 and does not call Trustless", as
     assert.equal(escrow.releases.length, 0);
     assert.equal(store.readSupplierPayment("pay-ready")?.status, "approved");
     assert.equal(store.readSupplierPayment("pay-ready")?.releaseTxHash, null);
+  }, (supplier) => [approvedRow("pay-ready", supplier, 100)]);
+});
+
+test("release-milestone with a tampered session cookie is 401 and does not call Trustless", async () => {
+  await withReleaseApi(async ({ app, escrow, store, token }) => {
+    const tampered = `${token.slice(0, -1)}${token.endsWith("a") ? "b" : "a"}`;
+    const response = await releasePayment(app, "pay-ready", tampered);
+    assert.equal(response.statusCode, 401);
+    assert.deepEqual(response.json(), { error: SIGN_IN_REQUIRED_ERROR });
+    assert.equal(escrow.releases.length, 0);
+    assert.equal(store.readSupplierPayment("pay-ready")?.status, "approved");
+    assert.equal(store.readSupplierPayment("pay-ready")?.releaseTxHash, null);
+  }, (supplier) => [approvedRow("pay-ready", supplier, 100)]);
+});
+
+test("release-milestone with an expired session cookie is 401 and does not call Trustless", async () => {
+  await withReleaseApi(async ({ app, escrow, store }) => {
+    const expired = signSession(Keypair.random().publicKey(), SESSION_SECRET, {
+      expiresAt: Date.now() - 60_000,
+    });
+    const response = await releasePayment(app, "pay-ready", expired);
+    assert.equal(response.statusCode, 401);
+    assert.deepEqual(response.json(), { error: SIGN_IN_REQUIRED_ERROR });
+    assert.equal(escrow.releases.length, 0);
+    assert.equal(store.readSupplierPayment("pay-ready")?.status, "approved");
+    assert.equal(store.readSupplierPayment("pay-ready")?.releaseTxHash, null);
+  }, (supplier) => [approvedRow("pay-ready", supplier, 100)]);
+});
+
+test("release-milestone from a non-treasury account is 403 and does not call Trustless", async () => {
+  await withReleaseApi(async ({ app, escrow, store }) => {
+    const other = signSession(Keypair.random().publicKey(), SESSION_SECRET);
+    const response = await releasePayment(app, "pay-ready", other);
+    assert.equal(response.statusCode, 403);
+    assert.deepEqual(response.json(), { error: TREASURY_REQUIRED_ERROR });
+    assert.equal(escrow.releases.length, 0);
+    assert.equal(store.readSupplierPayment("pay-ready")?.status, "approved");
+    assert.equal(store.readSupplierPayment("pay-ready")?.releaseTxHash, null);
+    assert.equal(store.readSupplierPayment("pay-ready")?.releaseClaimedAt, null);
   }, (supplier) => [approvedRow("pay-ready", supplier, 100)]);
 });
 

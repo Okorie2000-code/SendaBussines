@@ -142,10 +142,10 @@ Checked on 14 November 2026 against Horizon testnet (`/transactions/<hash>`). Al
 | `DELETE` | `/business/session` | Logs out |
 | `GET` | `/business/dashboard` | Company book, with `region`, `range` and `categoryPeriod` filters |
 | `POST` | `/business/supplier-payments` | Registers a pending supplier payment |
-| `POST` | `/business/supplier-payments/:id/fund-escrow` | Deploys and funds the escrow |
-| `POST` | `/business/supplier-payments/:id/release-milestone` | Releases the milestone to the supplier |
+| `POST` | `/business/supplier-payments/:id/fund-escrow` | Deploys and funds the escrow (treasury only) |
+| `POST` | `/business/supplier-payments/:id/release-milestone` | Releases the milestone to the supplier (treasury only) |
 
-Every `/business/*` route except the SEP-10 challenge and token needs a valid session. The committed API does not restrict those routes to the treasury account.
+Every `/business/*` route except the SEP-10 challenge and token needs a valid session. The fund-escrow and release-milestone routes are additionally restricted to the configured treasury account: the signed session account must match `STELLAR_ADMIN_PUBLIC`. A missing or invalid session returns `401 Unauthorized`, and a valid session from any other account returns `403 Forbidden`. When authorization fails, neither route calls Trustless Work or the store, so no escrow transaction is submitted and no payment state changes.
 
 ### Database
 

@@ -1,7 +1,11 @@
 import { StrKey } from "@stellar/stellar-sdk";
 import type { FastifyPluginAsync } from "fastify";
 import { API_ROUTES, parseSupplierPayment, type ApiErrorBody } from "@senda/shared";
-import { SIGN_IN_REQUIRED_ERROR, sessionFromCookieHeader } from "../auth/session.js";
+import {
+  SIGN_IN_REQUIRED_ERROR,
+  authorizeTreasury,
+  sessionFromCookieHeader,
+} from "../auth/session.js";
 import type { Env } from "../config/env.js";
 import { parseDashboardFilters } from "../dashboard/filters.js";
 import { FUND_FAILED, RELEASE_FAILED } from "../escrow/errors.js";
@@ -55,9 +59,9 @@ export function businessRoutes(
     });
 
     app.post(`${API_ROUTES.businessSupplierPayments}/:id/fund-escrow`, async (request, reply) => {
-      const session = sessionFromCookieHeader(request.headers.cookie, env.SESSION_SECRET);
-      if (!session) {
-        return reply.code(401).send(errorBody(SIGN_IN_REQUIRED_ERROR));
+      const auth = authorizeTreasury(request.headers.cookie, env.SESSION_SECRET, env.STELLAR_ADMIN_PUBLIC);
+      if (!auth.ok) {
+        return reply.code(auth.statusCode).send(errorBody(auth.error));
       }
 
       try {
@@ -75,9 +79,9 @@ export function businessRoutes(
     });
 
     app.post(`${API_ROUTES.businessSupplierPayments}/:id/release-milestone`, async (request, reply) => {
-      const session = sessionFromCookieHeader(request.headers.cookie, env.SESSION_SECRET);
-      if (!session) {
-        return reply.code(401).send(errorBody(SIGN_IN_REQUIRED_ERROR));
+      const auth = authorizeTreasury(request.headers.cookie, env.SESSION_SECRET, env.STELLAR_ADMIN_PUBLIC);
+      if (!auth.ok) {
+        return reply.code(auth.statusCode).send(errorBody(auth.error));
       }
 
       try {
@@ -94,6 +98,7 @@ export function businessRoutes(
     });
   };
 }
+
 
 function isEd25519PublicKey(account: string): boolean {
   try {

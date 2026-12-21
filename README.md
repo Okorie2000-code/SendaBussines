@@ -225,13 +225,31 @@ npm run docker:up
 npm run docker:down
 ```
 
-Compose starts the dev servers. It does not pass `ESCROW_ADMIN_SECRET` or `ESCROW_DISPUTE_RESOLVER_SECRET`, and the web service sets `NEXT_PUBLIC_API_URL` while the panel reads `API_URL`. The API will not boot, and the panel will not reach it, until those are set for the containers. The image build ignores `.env` files (`.dockerignore`).
+Compose starts the dev servers: the API on `http://localhost:4000` and the web app on `http://localhost:3000`. The web service sets `API_URL` (not `NEXT_PUBLIC_API_URL`) to `http://api:4000`, the API service name on the Compose network, so the Next.js server can reach `GET /health` and proxy `/senda-api/*` requests. Open http://localhost:3000/empresas/panel and http://localhost:3000/senda-api/health to check both.
+
+Secrets are supplied from the host environment (or a Docker-specific `.env` file next to `docker-compose.yml`) and are never baked into the images. The image build ignores `.env` files (`.dockerignore`). Compose reads these variables from the host:
+
+| Variable | Service | Purpose |
+| --- | --- | --- |
+| `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | api | Supabase project and service key |
+| `SESSION_SECRET` | api | Signs the `senda_session` cookie. At least 32 characters |
+| `STELLAR_ADMIN_PUBLIC` | api, web | Treasury account. The web form rejects it as a supplier |
+| `TREASURY_SECRET` | api | Secret key of `STELLAR_ADMIN_PUBLIC`, used to sign funding and release |
+| `SEP10_SIGNING_SECRET` | api | Server key for SEP-10 challenges. Must be a different account from `STELLAR_ADMIN_PUBLIC` |
+| `ESCROW_ADMIN_SECRET` | api | Escrow admin role. Its public key is derived at startup |
+| `ESCROW_DISPUTE_RESOLVER_SECRET` | api | Dispute resolver role. Its public key is derived at startup |
+| `TRUSTLESS_WORK_API_KEY` | api | Trustless Work v2 beta key. Empty skips live funding |
+| `API_URL` | web | API origin the panel calls. Compose sets it to `http://api:4000` |
+| `NEXT_PUBLIC_PRIVY_APP_ID` | web | Privy app id. Google sign-in stays off when this is empty |
+
+Use distinct keys for treasury, SEP-10, escrow administration and dispute resolution. The API validates them at startup and exits with a clear message (never printing the secret values) when one is missing or invalid. `npm run docker:validate` runs the same startup validation against the Compose configuration without starting the containers.
 
 ### Test
 
 ```bash
-npm test          # API tests, then cargo test
-npm run lint      # API and shared type-check, web eslint
+npm test                  # API tests, then cargo test
+npm run docker:validate   # Minimum-startup validation for the Compose configuration
+npm run lint              # API and shared type-check, web eslint
 npm run build
 ```
 
@@ -249,6 +267,7 @@ API tests use `node --test` and an in-memory store. They do not call Horizon or 
 | `npm run contracts:test` | `cargo test` |
 | `npm run docker:up` | `docker compose up -d` |
 | `npm run docker:down` | `docker compose down` |
+| `npm run docker:validate` | Validates the Compose environment (required variables, distinct keys, `API_URL`) without starting containers |
 
 ## Soroban contract
 

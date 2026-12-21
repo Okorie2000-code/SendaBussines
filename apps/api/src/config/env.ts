@@ -50,6 +50,17 @@ const envSchema = z.object({
   ESCROW_DISPUTE_RESOLVER_SECRET: z.string().default(""),
 });
 
+/**
+ * Zod issues only carry the field path and a fixed message, never the received
+ * value, so secret values cannot leak through validation errors. This helper
+ * keeps that guarantee explicit and formats the issues for the thrown error.
+ */
+function formatIssues(issues: z.ZodIssue[]): string {
+  return issues
+    .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
+    .join("; ");
+}
+
 type EnvInput = z.infer<typeof envSchema>;
 
 export type Env = EnvInput & {
@@ -60,10 +71,7 @@ export type Env = EnvInput & {
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   const parsed = envSchema.safeParse(source);
   if (!parsed.success) {
-    const details = parsed.error.issues
-      .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-      .join("; ");
-    throw new Error(`Invalid environment: ${details}`);
+    throw new Error(`Invalid environment: ${formatIssues(parsed.error.issues)}`);
   }
   const signingAccount = Keypair.fromSecret(parsed.data.SEP10_SIGNING_SECRET).publicKey();
   if (signingAccount === parsed.data.STELLAR_ADMIN_PUBLIC) {
@@ -98,7 +106,10 @@ function publicKeyFromSecret(secret: string, name: string): string {
   try {
     return Keypair.fromSecret(trimmed).publicKey();
   } catch {
-    throw new Error(`Invalid environment: ${name} is not a Stellar secret key`);
+    // Never include the received value in the message.
+    throw new Error(
+      `Invalid environment: ${name} must be a Stellar secret key (S...). Check the value set for ${name}.`,
+    );
   }
 }
 
@@ -114,12 +125,12 @@ function assertDistinctEscrowRoles(
   const treasury = treasuryPublic.trim();
   if (escrowAdminPublicKey !== "" && escrowAdminPublicKey === treasury) {
     throw new Error(
-      "Invalid environment: ESCROW_ADMIN_SECRET public key equals STELLAR_ADMIN_PUBLIC",
+      "Invalid environment: ESCROW_ADMIN_SECRET derives the same public key as STELLAR_ADMIN_PUBLIC. Use a distinct Stellar account for the escrow admin.",
     );
   }
   if (escrowDisputeResolverPublicKey !== "" && escrowDisputeResolverPublicKey === treasury) {
     throw new Error(
-      "Invalid environment: ESCROW_DISPUTE_RESOLVER_SECRET public key equals STELLAR_ADMIN_PUBLIC",
+      "Invalid environment: ESCROW_DISPUTE_RESOLVER_SECRET derives the same public key as STELLAR_ADMIN_PUBLIC. Use a distinct Stellar account for the dispute resolver.",
     );
   }
   if (
@@ -128,7 +139,7 @@ function assertDistinctEscrowRoles(
     escrowAdminPublicKey === escrowDisputeResolverPublicKey
   ) {
     throw new Error(
-      "Invalid environment: ESCROW_ADMIN_SECRET and ESCROW_DISPUTE_RESOLVER_SECRET derive the same public key",
+      "Invalid environment: ESCROW_ADMIN_SECRET and ESCROW_DISPUTE_RESOLVER_SECRET derive the same public key. Use distinct Stellar accounts for each role.",
     );
   }
 }

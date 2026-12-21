@@ -20,7 +20,9 @@ services:
       SEP10_SIGNING_SECRET: ${SEP10_SIGNING_SECRET:-}
       SEP10_HOME_DOMAIN: ${SEP10_HOME_DOMAIN:-localhost}
       TRUSTLESS_WORK_API_KEY: ${TRUSTLESS_WORK_API_KEY:-}
-      TREASURY_SECRET: ${TREASURY_SECRET:-}
+      TREASURY_SECRET: ${TREASURY_SECRET}
+      ESCROW_ADMIN_SECRET: ${ESCROW_ADMIN_SECRET}
+      ESCROW_DISPUTE_RESOLVER_SECRET: ${ESCROW_DISPUTE_RESOLVER_SECRET}
     volumes:
       - ./apps/api/src:/app/apps/api/src
       - ./packages/shared:/app/packages/shared
@@ -32,6 +34,6 @@ services:
     ports:
       - "3000:3000"
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:4000
+      API_URL: http://api:4000
     depends_on:
       - api

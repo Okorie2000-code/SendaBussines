@@ -19,7 +19,8 @@
     "contracts:build": "stellar contract build",
     "contracts:test": "cargo test",
     "docker:up": "docker compose up -d",
-    "docker:down": "docker compose down"
+    "docker:down": "docker compose down",
+    "docker:validate": "node scripts/docker-validate.mjs"
   },
   "engines": {
     "node": ">=20"

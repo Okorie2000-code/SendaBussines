@@ -6,7 +6,15 @@ import {
   type SupplierPaymentField,
 } from "@senda/shared";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+
+import {
+  createSubmissionGate,
+  isSupplierPaymentCreated,
+  SUPPLIER_PAYMENT_SUCCESS_LIVE_REGION,
+  SUPPLIER_PAYMENT_SUCCESS_DURATION_MS,
+  supplierPaymentSuccessMessage,
+} from "./supplier-payment-feedback";
 
 import { SUPPLIER_PAYMENTS_URL } from "@/lib/business-api";
 import { cn } from "@/lib/utils";
@@ -41,6 +49,7 @@ export function NewSupplierPaymentButton({
   const nameRef = useRef<HTMLInputElement>(null);
   const formSession = useRef(0);
   const requestId = useRef(0);
+  const submissionGate = useRef(createSubmissionGate());
   const [supplierName, setSupplierName] = useState("");
   const [stellarAccount, setStellarAccount] = useState("");
   const [country, setCountry] = useState("");
@@ -49,6 +58,16 @@ export function NewSupplierPaymentButton({
   const [errors, setErrors] = useState<Partial<Record<SupplierPaymentField, string>>>({});
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!success) return;
+    const timeout = window.setTimeout(
+      () => setSuccess(null),
+      SUPPLIER_PAYMENT_SUCCESS_DURATION_MS,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [success]);
 
   const nameId = `${titleId}-name`;
   const accountId = `${titleId}-account`;
@@ -65,6 +84,7 @@ export function NewSupplierPaymentButton({
     setDueOn("");
     setErrors({});
     setError(null);
+    setSuccess(null);
     setPending(false);
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -73,12 +93,12 @@ export function NewSupplierPaymentButton({
   }
 
   function closeDialog() {
-    dialogRef.current?.close();
+    if (!pending) dialogRef.current?.close();
   }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (!submissionGate.current.tryStart()) return;
     const session = formSession.current;
     const current = ++requestId.current;
     setError(null);
@@ -119,9 +139,14 @@ export function NewSupplierPaymentButton({
         headers: { "content-type": "application/json" },
         body: JSON.stringify(parsed.value),
       });
-      if (response.ok) {
+      if (isSupplierPaymentCreated(response.status)) {
         dialogRef.current?.close();
-        router.refresh();
+        setSuccess(supplierPaymentSuccessMessage(parsed.value.supplierName, parsed.value.amountUsd));
+        try {
+          router.refresh();
+        } catch {
+          // The payment is already saved; the success message includes a manual refresh fallback.
+        }
         return;
       }
       if (formSession.current !== session || requestId.current !== current) return;
@@ -134,6 +159,7 @@ export function NewSupplierPaymentButton({
         setError(SAVE_FAILED);
       }
     } finally {
+      submissionGate.current.finish();
       if (requestId.current === current) setPending(false);
     }
   }
@@ -147,8 +173,27 @@ export function NewSupplierPaymentButton({
       >
         Nuevo pago
       </button>
+      {success ? (
+        <div
+          {...SUPPLIER_PAYMENT_SUCCESS_LIVE_REGION}
+          className="mt-3 flex items-start justify-between gap-3 rounded-xl border border-forest/20 bg-forest/5 px-4 py-3 text-sm text-forest"
+        >
+          <p>{success}</p>
+          <button
+            type="button"
+            onClick={() => setSuccess(null)}
+            aria-label="Cerrar confirmación de pago"
+            className="shrink-0 rounded-md px-2 py-1 font-medium outline-none hover:bg-forest/10 focus-visible:ring-2 focus-visible:ring-forest/30"
+          >
+            Cerrar
+          </button>
+        </div>
+      ) : null}
       <dialog
         ref={dialogRef}
+        onCancel={(event) => {
+          if (pending) event.preventDefault();
+        }}
         aria-labelledby={titleId}
         className="m-auto w-[min(32rem,calc(100vw-2rem))] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border border-stone bg-white p-0 text-left text-charcoal shadow-xl backdrop:bg-[#061f1b]/50"
       >
@@ -242,7 +287,8 @@ export function NewSupplierPaymentButton({
             <button
               type="button"
               onClick={closeDialog}
-              className="inline-flex min-h-10 items-center rounded-full px-4 text-sm font-medium text-charcoal outline-none hover:bg-cream focus-visible:ring-2 focus-visible:ring-forest/30"
+              disabled={pending}
+              className="inline-flex min-h-10 items-center rounded-full px-4 text-sm font-medium text-charcoal outline-none hover:bg-cream focus-visible:ring-2 focus-visible:ring-forest/30 disabled:opacity-60"
             >
               Cancelar
             </button>

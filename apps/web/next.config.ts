@@ -8,6 +8,15 @@ function apiProxyOrigin(): string {
 const nextConfig: NextConfig = {
   transpilePackages: ["@senda/shared"],
   cacheComponents: true,
+  async redirects() {
+    return [
+      {
+        source: "/",
+        destination: "/empresas",
+        statusCode: 307,
+      },
+    ];
+  },
   async rewrites() {
     return [
       {

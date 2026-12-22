@@ -134,7 +134,7 @@ export function businessRoutes(
       return { expense };
     });
 
-    app.post(reviewExpenseApprovePath(":id"), async (request, reply) => {
+    app.post(`${API_ROUTES.businessReviewQueue}/:id/approve`, async (request, reply) => {
       const session = sessionFromCookieHeader(request.headers.cookie, env.SESSION_SECRET);
       if (!session) {
         return reply.code(401).send(errorBody(SIGN_IN_REQUIRED_ERROR));
@@ -156,7 +156,7 @@ export function businessRoutes(
       return reply.code(200).send(result);
     });
 
-    app.post(reviewExpenseReturnPath(":id"), async (request, reply) => {
+    app.post(`${API_ROUTES.businessReviewQueue}/:id/return`, async (request, reply) => {
       const session = sessionFromCookieHeader(request.headers.cookie, env.SESSION_SECRET);
       if (!session) {
         return reply.code(401).send(errorBody(SIGN_IN_REQUIRED_ERROR));

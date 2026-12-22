@@ -107,6 +107,7 @@ export const API_ROUTES = {
   network: "/stellar/network",
   businessDashboard: "/business/dashboard",
   businessSupplierPayments: "/business/supplier-payments",
+  businessReviewQueue: "/business/review-queue",
   sep10Challenge: "/business/sep10/challenge",
   sep10Token: "/business/sep10/token",
   businessSession: "/business/session",
@@ -154,6 +155,150 @@ export function supplierPaymentCanBeReleased(
     (payment.releaseTxHash == null || payment.releaseTxHash.trim().length === 0)
   );
 }
+
+// ─── Review queue ────────────────────────────────────────────────────────────
+
+export const REVIEW_STATUSES = ["pending", "approved", "returned"] as const;
+export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
+
+export const REVIEW_CATEGORIES = [
+  "meals",
+  "software",
+  "travel",
+  "equipment",
+  "marketing",
+  "other",
+] as const;
+export type ReviewCategory = (typeof REVIEW_CATEGORIES)[number];
+
+export interface ReviewableExpense {
+  id: string;
+  submitter: string;
+  submitterInitials: string;
+  merchant: string;
+  category: ReviewCategory;
+  categoryLabel: string;
+  detail: string;
+  date: string;
+  amountUsd: number;
+  status: ReviewStatus;
+  reviewer: string | null;
+  reviewedAt: string | null;
+  returnReason: string | null;
+}
+
+export interface ReviewQueueFilters {
+  search: string;
+  status: ReviewStatus | "all";
+  category: ReviewCategory | "all";
+  dateFrom: string;
+  dateTo: string;
+  page: number;
+  pageSize: number;
+}
+
+export interface ReviewQueueResponse {
+  items: ReviewableExpense[];
+  total: number;
+  page: number;
+  pageSize: number;
+  metrics: {
+    pending: number;
+    pendingAmountUsd: number;
+    returnedToday: number;
+    approvedThisMonth: number;
+    approvedAmountThisMonth: number;
+  };
+}
+
+export interface ReviewExpenseDetailResponse {
+  expense: ReviewableExpense;
+}
+
+export interface ApproveExpenseRequest {
+  reviewer: string;
+}
+
+export interface ReturnExpenseRequest {
+  reviewer: string;
+  reason: string;
+}
+
+export interface ReviewDecisionResponse {
+  expense: ReviewableExpense;
+}
+
+export function reviewExpenseDetailPath(expenseId: string): string {
+  return `${API_ROUTES.businessReviewQueue}/${encodeURIComponent(expenseId)}`;
+}
+
+export function reviewExpenseApprovePath(expenseId: string): string {
+  return `${API_ROUTES.businessReviewQueue}/${encodeURIComponent(expenseId)}/approve`;
+}
+
+export function reviewExpenseReturnPath(expenseId: string): string {
+  return `${API_ROUTES.businessReviewQueue}/${encodeURIComponent(expenseId)}/return`;
+}
+
+export function isReviewStatus(value: string): value is ReviewStatus {
+  return (REVIEW_STATUSES as readonly string[]).includes(value);
+}
+
+export function isReviewCategory(value: string): value is ReviewCategory {
+  return (REVIEW_CATEGORIES as readonly string[]).includes(value);
+}
+
+export function parseReviewFilters(raw: Record<string, unknown>): ReviewQueueFilters {
+  const search = typeof raw.search === "string" ? raw.search.trim() : "";
+  const rawStatus = typeof raw.status === "string" ? raw.status : "all";
+  const status: ReviewStatus | "all" =
+    rawStatus === "all" || isReviewStatus(rawStatus) ? (rawStatus as ReviewStatus | "all") : "all";
+  const rawCategory = typeof raw.category === "string" ? raw.category : "all";
+  const category: ReviewCategory | "all" =
+    rawCategory === "all" || isReviewCategory(rawCategory)
+      ? (rawCategory as ReviewCategory | "all")
+      : "all";
+  const dateFrom = typeof raw.dateFrom === "string" ? raw.dateFrom.trim() : "";
+  const dateTo = typeof raw.dateTo === "string" ? raw.dateTo.trim() : "";
+  const rawPage = Number(raw.page);
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+  const rawPageSize = Number(raw.pageSize);
+  const pageSize =
+    Number.isFinite(rawPageSize) && rawPageSize >= 1 && rawPageSize <= 100
+      ? Math.floor(rawPageSize)
+      : 20;
+  return { search, status, category, dateFrom, dateTo, page, pageSize };
+}
+
+export function parseApproveExpense(body: unknown): { ok: true; value: ApproveExpenseRequest } | { ok: false; error: string } {
+  if (typeof body !== "object" || body === null) {
+    return { ok: false, error: "Cuerpo de solicitud inválido." };
+  }
+  const record = body as Record<string, unknown>;
+  const reviewer = typeof record.reviewer === "string" ? record.reviewer.trim() : "";
+  if (reviewer.length === 0) {
+    return { ok: false, error: "El revisor es requerido." };
+  }
+  return { ok: true, value: { reviewer } };
+}
+
+export function parseReturnExpense(body: unknown): { ok: true; value: ReturnExpenseRequest } | { ok: false; error: string } {
+  if (typeof body !== "object" || body === null) {
+    return { ok: false, error: "Cuerpo de solicitud inválido." };
+  }
+  const record = body as Record<string, unknown>;
+  const reviewer = typeof record.reviewer === "string" ? record.reviewer.trim() : "";
+  if (reviewer.length === 0) {
+    return { ok: false, error: "El revisor es requerido." };
+  }
+  const reason = typeof record.reason === "string" ? record.reason.trim() : "";
+  if (reason.length === 0) {
+    return { ok: false, error: "El motivo de devolución es requerido." };
+  }
+  return { ok: true, value: { reviewer, reason } };
+}
+
+// ─── End review queue ─────────────────────────────────────────────────────────
 
 export interface ApiErrorBody {
   error: string;

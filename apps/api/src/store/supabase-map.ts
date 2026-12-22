@@ -182,5 +182,6 @@ export function companyBookFromRow(value: unknown): CompanyBook {
       country: oneOf(requiredString(volume, "country"), BUSINESS_COUNTRIES, "país") satisfies BusinessCountry,
       amount: requiredNumber(volume, "amount_usd"),
     })),
+    expenses: [],
   };
 }

@@ -111,3 +111,114 @@ test("a used nonce cannot be reused", () => {
   assert.equal(store.consumeNonce("missing-nonce", now), false);
   assert.throws(() => store.rememberNonce(nonce), /ya existe/);
 });
+
+// ─── Review queue store tests ──────────────────────────────────────────────
+
+import { DEMO_BOOK } from "./seed.js";
+
+function reviewStore() {
+  return createMemoryBusinessStore(structuredClone(DEMO_BOOK));
+}
+
+const ALL_FILTERS = { search: "", status: "all" as const, category: "all" as const, dateFrom: "", dateTo: "", page: 1, pageSize: 20 };
+
+test("listExpenses returns all seeded expenses", async () => {
+  const store = reviewStore();
+  const result = await store.listExpenses(ALL_FILTERS);
+  assert.ok(result.total >= 6);
+  assert.equal(result.page, 1);
+  assert.equal(result.pageSize, 20);
+});
+
+test("listExpenses filters by status=pending", async () => {
+  const store = reviewStore();
+  const result = await store.listExpenses({ ...ALL_FILTERS, status: "pending" });
+  assert.ok(result.items.every((e) => e.status === "pending"));
+  assert.ok(result.items.length >= 4);
+});
+
+test("listExpenses filters by category=software", async () => {
+  const store = reviewStore();
+  const result = await store.listExpenses({ ...ALL_FILTERS, category: "software" });
+  assert.ok(result.items.every((e) => e.category === "software"));
+  assert.ok(result.items.length >= 2);
+});
+
+test("listExpenses filters by search text", async () => {
+  const store = reviewStore();
+  const result = await store.listExpenses({ ...ALL_FILTERS, search: "figma" });
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0]?.merchant, "Figma");
+});
+
+test("listExpenses paginates", async () => {
+  const store = reviewStore();
+  const page1 = await store.listExpenses({ ...ALL_FILTERS, pageSize: 2, page: 1 });
+  const page2 = await store.listExpenses({ ...ALL_FILTERS, pageSize: 2, page: 2 });
+  assert.equal(page1.items.length, 2);
+  assert.equal(page2.items.length, 2);
+  assert.notEqual(page1.items[0]?.id, page2.items[0]?.id);
+});
+
+test("listExpenses metrics count pending correctly", async () => {
+  const store = reviewStore();
+  const result = await store.listExpenses(ALL_FILTERS);
+  assert.equal(result.metrics.pending, result.items.filter((e) => e.status === "pending").length + (result.total - result.items.length));
+  // simpler: metrics.pending matches total pending across all pages
+  const allPending = await store.listExpenses({ ...ALL_FILTERS, status: "pending" });
+  assert.equal(result.metrics.pending, allPending.total);
+});
+
+test("findExpense returns expense by id", async () => {
+  const store = reviewStore();
+  const expense = await store.findExpense("EXP-1041");
+  assert.ok(expense);
+  assert.equal(expense.merchant, "Figma");
+});
+
+test("findExpense returns null for unknown id", async () => {
+  const store = reviewStore();
+  const expense = await store.findExpense("EXP-9999");
+  assert.equal(expense, null);
+});
+
+test("approveExpense sets approved status and audit fields", async () => {
+  const store = reviewStore();
+  const result = await store.approveExpense("EXP-1041", "Delfina");
+  assert.ok(result);
+  assert.equal(result.expense.status, "approved");
+  assert.equal(result.expense.reviewer, "Delfina");
+  assert.ok(result.expense.reviewedAt);
+  assert.equal(result.expense.returnReason, null);
+});
+
+test("approveExpense returns null when already decided", async () => {
+  const store = reviewStore();
+  await store.approveExpense("EXP-1041", "Delfina");
+  const second = await store.approveExpense("EXP-1041", "Delfina");
+  assert.equal(second, null);
+});
+
+test("returnExpense sets returned status with reason", async () => {
+  const store = reviewStore();
+  const result = await store.returnExpense("EXP-1039", "Delfina", "Missing receipt");
+  assert.ok(result);
+  assert.equal(result.expense.status, "returned");
+  assert.equal(result.expense.returnReason, "Missing receipt");
+  assert.ok(result.expense.reviewedAt);
+});
+
+test("returnExpense returns null when already decided", async () => {
+  const store = reviewStore();
+  await store.returnExpense("EXP-1039", "Delfina", "Missing receipt");
+  const second = await store.returnExpense("EXP-1039", "Delfina", "Again");
+  assert.equal(second, null);
+});
+
+test("approve and return cannot conflict on same expense", async () => {
+  const store = reviewStore();
+  const approved = await store.approveExpense("EXP-1035", "Delfina");
+  assert.ok(approved);
+  const returned = await store.returnExpense("EXP-1035", "Delfina", "Changed mind");
+  assert.equal(returned, null);
+});

@@ -1,3 +1,9 @@
+import {
+  type ReviewQueueFilters,
+  type ReviewQueueResponse,
+  type ReviewableExpense,
+  type ReviewDecisionResponse,
+} from "@senda/shared";
 import { buildDashboard } from "../dashboard/project.js";
 import { emptyCompanyBook } from "./seed.js";
 import { supplierPaymentWrite } from "./supplier-payment-write.js";
@@ -8,6 +14,7 @@ import type {
   NewSupplierPayment,
   ReleasedSupplierPayment,
   Sep10Nonce,
+  StoredExpenseReview,
   StoredSupplierPayment,
 } from "./types.js";
 
@@ -130,6 +137,51 @@ function nonceRecordIsFree(nonces: Map<string, Sep10Nonce>, nonce: string, now: 
   return Number.isFinite(expiresAt) && expiresAt > now.getTime();
 }
 
+function storedToReviewable(expense: StoredExpenseReview): ReviewableExpense {
+  return { ...expense };
+}
+
+function matchesReviewFilters(expense: StoredExpenseReview, filters: ReviewQueueFilters): boolean {
+  if (filters.status !== "all" && expense.status !== filters.status) return false;
+  if (filters.category !== "all" && expense.category !== filters.category) return false;
+  if (filters.dateFrom.length > 0 && expense.date < filters.dateFrom) return false;
+  if (filters.dateTo.length > 0 && expense.date > filters.dateTo) return false;
+  if (filters.search.length > 0) {
+    const needle = filters.search.toLocaleLowerCase("en");
+    const haystack = [expense.id, expense.submitter, expense.merchant]
+      .join(" ")
+      .toLocaleLowerCase("en");
+    if (!haystack.includes(needle)) return false;
+  }
+  return true;
+}
+
+function computeMetrics(
+  expenses: StoredExpenseReview[],
+  today: string,
+): ReviewQueueResponse["metrics"] {
+  const thisMonth = today.slice(0, 7);
+  let pending = 0;
+  let pendingAmountUsd = 0;
+  let returnedToday = 0;
+  let approvedThisMonth = 0;
+  let approvedAmountThisMonth = 0;
+  for (const exp of expenses) {
+    if (exp.status === "pending") {
+      pending++;
+      pendingAmountUsd += exp.amountUsd;
+    }
+    if (exp.status === "returned" && exp.reviewedAt && exp.reviewedAt.startsWith(today)) {
+      returnedToday++;
+    }
+    if (exp.status === "approved" && exp.reviewedAt && exp.reviewedAt.startsWith(thisMonth)) {
+      approvedThisMonth++;
+      approvedAmountThisMonth += exp.amountUsd;
+    }
+  }
+  return { pending, pendingAmountUsd, returnedToday, approvedThisMonth, approvedAmountThisMonth };
+}
+
 export function createMemoryBusinessStore(
   book: CompanyBook = emptyCompanyBook(),
 ): MemoryBusinessStore {
@@ -163,6 +215,38 @@ export function createMemoryBusinessStore(
     async findSupplierPayment(id) {
       const payment = state.payments.find((item) => item.id === id);
       return payment ? copyPayment(payment) : null;
+    },
+    async listExpenses(filters: ReviewQueueFilters): Promise<ReviewQueueResponse> {
+      const today = new Date().toISOString().slice(0, 10);
+      const matched = state.expenses.filter((e) => matchesReviewFilters(e, filters));
+      const total = matched.length;
+      const start = (filters.page - 1) * filters.pageSize;
+      const items = matched.slice(start, start + filters.pageSize).map(storedToReviewable);
+      const metrics = computeMetrics(state.expenses, today);
+      return { items, total, page: filters.page, pageSize: filters.pageSize, metrics };
+    },
+    async findExpense(id: string): Promise<ReviewableExpense | null> {
+      const expense = state.expenses.find((e) => e.id === id);
+      return expense ? storedToReviewable(expense) : null;
+    },
+    async approveExpense(id: string, reviewer: string): Promise<ReviewDecisionResponse | null> {
+      const expense = state.expenses.find((e) => e.id === id);
+      if (!expense) return null;
+      if (expense.status !== "pending") return null;
+      expense.status = "approved";
+      expense.reviewer = reviewer;
+      expense.reviewedAt = new Date().toISOString();
+      return { expense: storedToReviewable(expense) };
+    },
+    async returnExpense(id: string, reviewer: string, reason: string): Promise<ReviewDecisionResponse | null> {
+      const expense = state.expenses.find((e) => e.id === id);
+      if (!expense) return null;
+      if (expense.status !== "pending") return null;
+      expense.status = "returned";
+      expense.reviewer = reviewer;
+      expense.reviewedAt = new Date().toISOString();
+      expense.returnReason = reason;
+      return { expense: storedToReviewable(expense) };
     },
     async supplierFundingSnapshot() {
       return {

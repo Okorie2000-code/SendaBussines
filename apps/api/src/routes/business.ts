@@ -1,6 +1,16 @@
 import { StrKey } from "@stellar/stellar-sdk";
 import type { FastifyPluginAsync } from "fastify";
-import { API_ROUTES, parseSupplierPayment, type ApiErrorBody } from "@senda/shared";
+import {
+  API_ROUTES,
+  parseApproveExpense,
+  parseReturnExpense,
+  parseReviewFilters,
+  parseSupplierPayment,
+  reviewExpenseApprovePath,
+  reviewExpenseDetailPath,
+  reviewExpenseReturnPath,
+  type ApiErrorBody,
+} from "@senda/shared";
 import {
   SIGN_IN_REQUIRED_ERROR,
   authorizeTreasury,
@@ -96,6 +106,76 @@ export function businessRoutes(
         return reply.code(502).send(errorBody(RELEASE_FAILED));
       }
     });
+
+    // ─── Review queue ──────────────────────────────────────────────────────────
+
+    app.get(API_ROUTES.businessReviewQueue, async (request, reply) => {
+      const session = sessionFromCookieHeader(request.headers.cookie, env.SESSION_SECRET);
+      if (!session) {
+        return reply.code(401).send(errorBody(SIGN_IN_REQUIRED_ERROR));
+      }
+      const query = request.query;
+      const filters = parseReviewFilters(
+        query !== null && typeof query === "object" ? (query as Record<string, unknown>) : {},
+      );
+      return store.listExpenses(filters);
+    });
+
+    app.get(`${API_ROUTES.businessReviewQueue}/:id`, async (request, reply) => {
+      const session = sessionFromCookieHeader(request.headers.cookie, env.SESSION_SECRET);
+      if (!session) {
+        return reply.code(401).send(errorBody(SIGN_IN_REQUIRED_ERROR));
+      }
+      const expenseId = readId(request.params);
+      const expense = await store.findExpense(expenseId);
+      if (!expense) {
+        return reply.code(404).send(errorBody("Gasto no encontrado."));
+      }
+      return { expense };
+    });
+
+    app.post(reviewExpenseApprovePath(":id"), async (request, reply) => {
+      const session = sessionFromCookieHeader(request.headers.cookie, env.SESSION_SECRET);
+      if (!session) {
+        return reply.code(401).send(errorBody(SIGN_IN_REQUIRED_ERROR));
+      }
+      const expenseId = readId(request.params);
+      const parsed = parseApproveExpense(request.body);
+      if (!parsed.ok) {
+        return reply.code(400).send(errorBody(parsed.error));
+      }
+      const result = await store.approveExpense(expenseId, parsed.value.reviewer);
+      if (result === null) {
+        // Either not found or already decided
+        const existing = await store.findExpense(expenseId);
+        if (!existing) {
+          return reply.code(404).send(errorBody("Gasto no encontrado."));
+        }
+        return reply.code(409).send(errorBody("El gasto ya fue revisado."));
+      }
+      return reply.code(200).send(result);
+    });
+
+    app.post(reviewExpenseReturnPath(":id"), async (request, reply) => {
+      const session = sessionFromCookieHeader(request.headers.cookie, env.SESSION_SECRET);
+      if (!session) {
+        return reply.code(401).send(errorBody(SIGN_IN_REQUIRED_ERROR));
+      }
+      const expenseId = readId(request.params);
+      const parsed = parseReturnExpense(request.body);
+      if (!parsed.ok) {
+        return reply.code(400).send(errorBody(parsed.error));
+      }
+      const result = await store.returnExpense(expenseId, parsed.value.reviewer, parsed.value.reason);
+      if (result === null) {
+        const existing = await store.findExpense(expenseId);
+        if (!existing) {
+          return reply.code(404).send(errorBody("Gasto no encontrado."));
+        }
+        return reply.code(409).send(errorBody("El gasto ya fue revisado."));
+      }
+      return reply.code(200).send(result);
+    });
   };
 }
 
@@ -111,6 +191,10 @@ function isEd25519PublicKey(account: string): boolean {
 function readPaymentId(params: unknown): string {
   if (typeof params !== "object" || params === null || !("id" in params)) return "";
   return typeof params.id === "string" ? params.id.trim() : "";
+}
+
+function readId(params: unknown): string {
+  return readPaymentId(params);
 }
 
 function errorBody(error: string): ApiErrorBody {

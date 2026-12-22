@@ -1,5 +1,5 @@
 import type { BusinessUpcomingPayment } from "@senda/shared";
-import type { CompanyBook, StoredSupplierPayment } from "./types.js";
+import type { CompanyBook, StoredExpenseReview, StoredSupplierPayment } from "./types.js";
 
 function unfunded(
   payment: Omit<BusinessUpcomingPayment, "escrowContractId" | "releaseTxHash">,
@@ -17,6 +17,99 @@ function unfunded(
     pendingFundTxHash: null,
   };
 }
+
+const SEED_EXPENSES: StoredExpenseReview[] = [
+  {
+    id: "EXP-1042",
+    submitter: "Ana Torres",
+    submitterInitials: "AT",
+    merchant: "Tierra Café Roasters",
+    category: "meals",
+    categoryLabel: "Meals",
+    detail: "Meals · Product offsite",
+    date: "2026-12-03",
+    amountUsd: 86,
+    status: "pending",
+    reviewer: null,
+    reviewedAt: null,
+    returnReason: null,
+  },
+  {
+    id: "EXP-1041",
+    submitter: "Daniel Kim",
+    submitterInitials: "DK",
+    merchant: "Figma",
+    category: "software",
+    categoryLabel: "Software",
+    detail: "Software · Design tools",
+    date: "2026-12-02",
+    amountUsd: 180,
+    status: "pending",
+    reviewer: null,
+    reviewedAt: null,
+    returnReason: null,
+  },
+  {
+    id: "EXP-1039",
+    submitter: "Lucía Solano",
+    submitterInitials: "LS",
+    merchant: "Copa Airlines",
+    category: "travel",
+    categoryLabel: "Travel",
+    detail: "Travel · Client visit",
+    date: "2026-12-01",
+    amountUsd: 642,
+    status: "pending",
+    reviewer: null,
+    reviewedAt: null,
+    returnReason: null,
+  },
+  {
+    id: "EXP-1035",
+    submitter: "Daniel Kim",
+    submitterInitials: "DK",
+    merchant: "Amazon Web Services",
+    category: "software",
+    categoryLabel: "Software",
+    detail: "Software · Infrastructure",
+    date: "2026-11-26",
+    amountUsd: 1_278,
+    status: "pending",
+    reviewer: null,
+    reviewedAt: null,
+    returnReason: null,
+  },
+  {
+    id: "EXP-1038",
+    submitter: "Ana Torres",
+    submitterInitials: "AT",
+    merchant: "Uber",
+    category: "travel",
+    categoryLabel: "Travel",
+    detail: "Travel · Product offsite",
+    date: "2026-11-28",
+    amountUsd: 38,
+    status: "returned",
+    reviewer: "Delfina Corradini",
+    reviewedAt: "2026-11-28T14:22:00Z",
+    returnReason: "Missing itemized receipt",
+  },
+  {
+    id: "EXP-1036",
+    submitter: "Jorge Méndez",
+    submitterInitials: "JM",
+    merchant: "Lumen Office Supply",
+    category: "equipment",
+    categoryLabel: "Equipment",
+    detail: "Equipment · Studio",
+    date: "2026-11-27",
+    amountUsd: 413,
+    status: "approved",
+    reviewer: "Delfina Corradini",
+    reviewedAt: "2026-11-27T10:05:00Z",
+    returnReason: null,
+  },
+];
 
 /** Fixture for escrow tests. The running memory store starts empty. */
 export const DEMO_BOOK: CompanyBook = {
@@ -83,6 +176,7 @@ export const DEMO_BOOK: CompanyBook = {
       fundedTxHash: null,
     }),
   ],
+  expenses: SEED_EXPENSES.map((e) => ({ ...e })),
   activity: [
     {
       id: "act-pixel",
@@ -179,6 +273,7 @@ export function emptyCompanyBook(): CompanyBook {
     spend: { value: 0, change: 0 },
     international: { value: 0, payments: 0 },
     payments: [],
+    expenses: [],
     activity: [],
     cashFlow: [],
     categories: {

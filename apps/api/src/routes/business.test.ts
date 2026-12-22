@@ -346,3 +346,170 @@ test("the company account cannot be the supplier and does not write", async () =
     assert.equal(dashboard.kpis.balance.value, 0);
   });
 });
+
+// ─── Review queue tests ────────────────────────────────────────────────────
+
+import {
+  reviewExpenseApprovePath,
+  reviewExpenseDetailPath,
+  reviewExpenseReturnPath,
+  type ReviewQueueResponse,
+  type ReviewDecisionResponse,
+} from "@senda/shared";
+import { DEMO_BOOK } from "../store/seed.js";
+
+async function withReviewApp(fn: (a: FastifyInstance, tok: string) => Promise<void>) {
+  const rEnv = testEnv(Keypair.random().publicKey());
+  const rApp = await buildApp(rEnv, createMemoryBusinessStore(structuredClone(DEMO_BOOK)));
+  const rToken = signSession("GREVIEW", SESSION_SECRET);
+  try { await fn(rApp, rToken); } finally { await rApp.close(); }
+}
+
+test("GET /business/review-queue requires auth", async () => {
+  await withReviewApp(async (rApp) => {
+    const res = await rApp.inject({ method: "GET", url: API_ROUTES.businessReviewQueue });
+    assert.equal(res.statusCode, 401);
+  });
+});
+
+test("GET /business/review-queue returns seeded expenses", async () => {
+  await withReviewApp(async (rApp, tok) => {
+    const res = await rApp.inject({
+      method: "GET",
+      url: `${API_ROUTES.businessReviewQueue}?status=all&category=all&page=1&pageSize=20`,
+      headers: { cookie: cookie(tok) },
+    });
+    assert.equal(res.statusCode, 200);
+    const body = res.json() as ReviewQueueResponse;
+    assert.ok(body.total >= 6);
+    assert.ok(Array.isArray(body.items));
+    assert.ok(body.metrics.pending >= 4);
+  });
+});
+
+test("GET /business/review-queue filters by status=pending", async () => {
+  await withReviewApp(async (rApp, tok) => {
+    const res = await rApp.inject({
+      method: "GET",
+      url: `${API_ROUTES.businessReviewQueue}?status=pending&page=1&pageSize=20`,
+      headers: { cookie: cookie(tok) },
+    });
+    assert.equal(res.statusCode, 200);
+    const body = res.json() as ReviewQueueResponse;
+    assert.ok(body.items.every((e) => e.status === "pending"));
+  });
+});
+
+test("GET /business/review-queue filters by search", async () => {
+  await withReviewApp(async (rApp, tok) => {
+    const res = await rApp.inject({
+      method: "GET",
+      url: `${API_ROUTES.businessReviewQueue}?search=figma&status=all&page=1&pageSize=20`,
+      headers: { cookie: cookie(tok) },
+    });
+    assert.equal(res.statusCode, 200);
+    const body = res.json() as ReviewQueueResponse;
+    assert.equal(body.items.length, 1);
+    assert.equal(body.items[0]?.merchant, "Figma");
+  });
+});
+
+test("GET /business/review-queue/:id returns expense detail", async () => {
+  await withReviewApp(async (rApp, tok) => {
+    const res = await rApp.inject({
+      method: "GET",
+      url: reviewExpenseDetailPath("EXP-1041"),
+      headers: { cookie: cookie(tok) },
+    });
+    assert.equal(res.statusCode, 200);
+    const body = res.json() as { expense: { id: string } };
+    assert.equal(body.expense.id, "EXP-1041");
+  });
+});
+
+test("GET /business/review-queue/:id 404 for unknown", async () => {
+  await withReviewApp(async (rApp, tok) => {
+    const res = await rApp.inject({
+      method: "GET",
+      url: reviewExpenseDetailPath("EXP-9999"),
+      headers: { cookie: cookie(tok) },
+    });
+    assert.equal(res.statusCode, 404);
+  });
+});
+
+test("POST approve sets status to approved with audit fields", async () => {
+  await withReviewApp(async (rApp, tok) => {
+    const res = await rApp.inject({
+      method: "POST",
+      url: reviewExpenseApprovePath("EXP-1042"),
+      headers: { cookie: cookie(tok), "content-type": "application/json" },
+      payload: JSON.stringify({ reviewer: "Delfina" }),
+    });
+    assert.equal(res.statusCode, 200);
+    const body = res.json() as ReviewDecisionResponse;
+    assert.equal(body.expense.status, "approved");
+    assert.equal(body.expense.reviewer, "Delfina");
+    assert.ok(body.expense.reviewedAt);
+  });
+});
+
+test("POST approve 409 when already decided", async () => {
+  await withReviewApp(async (rApp, tok) => {
+    // Approve once
+    await rApp.inject({
+      method: "POST",
+      url: reviewExpenseApprovePath("EXP-1041"),
+      headers: { cookie: cookie(tok), "content-type": "application/json" },
+      payload: JSON.stringify({ reviewer: "Delfina" }),
+    });
+    // Try again
+    const res = await rApp.inject({
+      method: "POST",
+      url: reviewExpenseApprovePath("EXP-1041"),
+      headers: { cookie: cookie(tok), "content-type": "application/json" },
+      payload: JSON.stringify({ reviewer: "Delfina" }),
+    });
+    assert.equal(res.statusCode, 409);
+  });
+});
+
+test("POST return sets status to returned with reason", async () => {
+  await withReviewApp(async (rApp, tok) => {
+    const res = await rApp.inject({
+      method: "POST",
+      url: reviewExpenseReturnPath("EXP-1039"),
+      headers: { cookie: cookie(tok), "content-type": "application/json" },
+      payload: JSON.stringify({ reviewer: "Delfina", reason: "Missing receipt" }),
+    });
+    assert.equal(res.statusCode, 200);
+    const body = res.json() as ReviewDecisionResponse;
+    assert.equal(body.expense.status, "returned");
+    assert.equal(body.expense.returnReason, "Missing receipt");
+    assert.ok(body.expense.reviewer);
+  });
+});
+
+test("POST return requires a reason", async () => {
+  await withReviewApp(async (rApp, tok) => {
+    const res = await rApp.inject({
+      method: "POST",
+      url: reviewExpenseReturnPath("EXP-1035"),
+      headers: { cookie: cookie(tok), "content-type": "application/json" },
+      payload: JSON.stringify({ reviewer: "Delfina", reason: "" }),
+    });
+    assert.equal(res.statusCode, 400);
+  });
+});
+
+test("POST approve without cookie is 401", async () => {
+  await withReviewApp(async (rApp) => {
+    const res = await rApp.inject({
+      method: "POST",
+      url: reviewExpenseApprovePath("EXP-1042"),
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({ reviewer: "Delfina" }),
+    });
+    assert.equal(res.statusCode, 401);
+  });
+});

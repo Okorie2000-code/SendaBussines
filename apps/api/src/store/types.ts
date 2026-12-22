@@ -6,6 +6,10 @@ import type {
   BusinessDashboard,
   BusinessDashboardFilters,
   BusinessUpcomingPayment,
+  ReviewQueueFilters,
+  ReviewQueueResponse,
+  ReviewableExpense,
+  ReviewDecisionResponse,
   SupplierPaymentCreated,
   SupplierPaymentInput,
 } from "@senda/shared";
@@ -57,6 +61,22 @@ export interface Sep10Nonce {
   usedAt: string | null;
 }
 
+export interface StoredExpenseReview {
+  id: string;
+  submitter: string;
+  submitterInitials: string;
+  merchant: string;
+  category: import("@senda/shared").ReviewCategory;
+  categoryLabel: string;
+  detail: string;
+  date: string;
+  amountUsd: number;
+  status: import("@senda/shared").ReviewStatus;
+  reviewer: string | null;
+  reviewedAt: string | null;
+  returnReason: string | null;
+}
+
 export interface CompanyBook {
   monthlyCapUsd: number;
   company: BusinessDashboard["company"];
@@ -66,6 +86,7 @@ export interface CompanyBook {
   spend: BusinessDashboard["kpis"]["spend"];
   international: BusinessDashboard["kpis"]["international"];
   payments: StoredSupplierPayment[];
+  expenses: StoredExpenseReview[];
   activity: BusinessActivity[];
   cashFlow: BusinessDashboard["cashFlow"];
   categories: Record<BusinessCategoryPeriod, { month: string; slices: BusinessCategorySlice[] }>;
@@ -77,6 +98,11 @@ export interface BusinessStore {
   getDashboard(filters: BusinessDashboardFilters): Promise<BusinessDashboard>;
   createSupplierPayment(input: NewSupplierPayment): Promise<SupplierPaymentCreated>;
   findSupplierPayment(id: string): Promise<StoredSupplierPayment | null>;
+  // Review queue
+  listExpenses(filters: ReviewQueueFilters): Promise<ReviewQueueResponse>;
+  findExpense(id: string): Promise<ReviewableExpense | null>;
+  approveExpense(id: string, reviewer: string): Promise<ReviewDecisionResponse | null>;
+  returnExpense(id: string, reviewer: string, reason: string): Promise<ReviewDecisionResponse | null>;
   supplierFundingSnapshot(): Promise<{
     monthlyCapUsd: number;
     payments: SupplierFundingRow[];

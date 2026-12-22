@@ -5,8 +5,11 @@ import { redirect } from "next/navigation";
 import {
   API_ROUTES,
   SESSION_COOKIE,
+  parseReviewFilters,
   type BusinessDashboard,
   type BusinessSessionResponse,
+  type ReviewQueueFilters,
+  type ReviewQueueResponse,
 } from "@senda/shared";
 
 import {
@@ -91,4 +94,45 @@ function isSession(value: unknown): value is { account: string; name?: unknown }
   if (typeof value !== "object" || value === null) return false;
   const record = value as Record<string, unknown>;
   return typeof record.account === "string" && record.account.length > 0;
+}
+
+/**
+ * Loads the initial review queue from the API so the page renders
+ * with data server-side. Filters default to "pending, all categories, last 30 days."
+ */
+export async function loadReviewQueue(
+  rawFilters?: Partial<ReviewQueueFilters>,
+): Promise<ReviewQueueResponse> {
+  const filters = parseReviewFilters({
+    status: "pending",
+    ...(rawFilters ?? {}),
+  });
+
+  const query = new URLSearchParams({
+    ...(filters.search ? { search: filters.search } : {}),
+    status: filters.status,
+    category: filters.category,
+    ...(filters.dateFrom ? { dateFrom: filters.dateFrom } : {}),
+    ...(filters.dateTo ? { dateTo: filters.dateTo } : {}),
+    page: String(filters.page),
+    pageSize: String(filters.pageSize),
+  });
+
+  const response = await fetch(
+    `${apiOrigin()}${API_ROUTES.businessReviewQueue}?${query.toString()}`,
+    {
+      cache: "no-store",
+      headers: await sessionHeaders(),
+    },
+  );
+
+  if (response.status === 401) {
+    redirect(BUSINESS_LOGIN_PATH);
+  }
+
+  if (!response.ok) {
+    throw new Error("No se pudo cargar la cola de revisión.");
+  }
+
+  return (await response.json()) as ReviewQueueResponse;
 }
